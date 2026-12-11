@@ -102,9 +102,13 @@ function contentsUrl(config:GitHubSyncConfig):string{
 }
 
 async function fetchGitHubJson<T>(url:string,init?:RequestInit):Promise<T>{
-  const res=await fetch(url,init);
+  const res=await fetch(url,{cache:'no-store',...init});
   const data=await res.json().catch(()=>({})) as T&{message?:string};
-  if(!res.ok)throw new Error(data.message||`GitHub API error ${res.status}`);
+  if(!res.ok){
+    const err=new Error(data.message||`GitHub API error ${res.status}`) as Error&{status?:number};
+    err.status=res.status;
+    throw err;
+  }
   return data;
 }
 
@@ -122,6 +126,7 @@ export async function testGitHubConnection(override?:Partial<GitHubSyncConfig>):
 async function fetchRemoteFile(config:GitHubSyncConfig):Promise<{sha:string;content:string}|null>{
   const res=await fetch(`${contentsUrl(config)}?ref=${encodeURIComponent(config.branch)}`,{
     method:'GET',
+    cache:'no-store',
     headers:ghHeaders(config.token),
   });
   if(res.status===404)return null;
@@ -131,37 +136,65 @@ async function fetchRemoteFile(config:GitHubSyncConfig):Promise<{sha:string;cont
   return{sha:data.sha,content:data.content};
 }
 
+let inFlightPush:Promise<GitHubSyncConfig>|null=null;
+
 /** Pushes the current IndexedDB backup snapshot to the configured private GitHub repository. */
 export async function pushToGitHub(override?:Partial<GitHubSyncConfig>,options?:{force?:boolean}):Promise<GitHubSyncConfig>{
-  const config=override?saveGitHubSyncConfig(override):readGitHubSyncConfig();
-  assertGitHubConfig(config);
-  const[transactions,accounts,settings]=await Promise.all([
-    db.transactions.toArray(),
-    db.accounts.toArray(),
-    db.settings.toArray(),
-  ]);
-  const snapshot=buildBackupSnapshot(transactions,accounts,settings);
-  const remote=await fetchRemoteFile(config);
-  if(remote&&!options?.force&&config.lastSha!==remote.sha){
-    throw new Error('Remote GitHub data changed on another device. Pull from GitHub first or click Push to GitHub.');
+  if(ghTimer){clearTimeout(ghTimer);ghTimer=null}
+  if(inFlightPush)await inFlightPush.catch(()=>{});
+  const run=(async():Promise<GitHubSyncConfig>=>{
+    const config=override?saveGitHubSyncConfig(override):readGitHubSyncConfig();
+    assertGitHubConfig(config);
+    const[transactions,accounts,settings]=await Promise.all([
+      db.transactions.toArray(),
+      db.accounts.toArray(),
+      db.settings.toArray(),
+    ]);
+    const snapshot=buildBackupSnapshot(transactions,accounts,settings);
+    const content=encodeBase64Utf8(JSON.stringify(snapshot,null,2));
+    const remote=await fetchRemoteFile(config);
+    if(remote&&!options?.force&&config.lastSha!==remote.sha){
+      throw new Error('Remote GitHub data changed on another device. Pull from GitHub first or click Push to GitHub.');
+    }
+    const putWithSha=(sha?:string)=>fetchGitHubJson<{content:{sha:string}}>(contentsUrl(config),{
+      method:'PUT',
+      headers:ghHeaders(config.token,true),
+      body:JSON.stringify({
+        message:`Finch sync ${snapshot.updatedAt}`,
+        content,
+        branch:config.branch,
+        ...(sha?{sha}:{}),
+      }),
+    });
+    let result:{content:{sha:string}};
+    try{
+      result=await putWithSha(remote?.sha);
+    }catch(error){
+      const status=(error as {status?:number}).status;
+      if(status===409){
+        if(!options?.force){
+          throw new Error('Remote GitHub data changed on another device. Pull from GitHub first or click Push to GitHub.');
+        }
+        const latestRemote=await fetchRemoteFile(config);
+        result=await putWithSha(latestRemote?.sha);
+      }else{
+        throw error;
+      }
+    }
+    return saveGitHubSyncConfig({
+      ...config,
+      lastSha:result.content.sha,
+      lastSyncedAt:snapshot.updatedAt,
+      pendingChanges:false,
+      lastError:'',
+    });
+  })();
+  inFlightPush=run;
+  try{
+    return await run;
+  }finally{
+    if(inFlightPush===run)inFlightPush=null;
   }
-  const result=await fetchGitHubJson<{content:{sha:string}}>(contentsUrl(config),{
-    method:'PUT',
-    headers:ghHeaders(config.token,true),
-    body:JSON.stringify({
-      message:`Finch sync ${snapshot.updatedAt}`,
-      content:encodeBase64Utf8(JSON.stringify(snapshot,null,2)),
-      branch:config.branch,
-      ...(remote?.sha?{sha:remote.sha}:{}),
-    }),
-  });
-  return saveGitHubSyncConfig({
-    ...config,
-    lastSha:result.content.sha,
-    lastSyncedAt:snapshot.updatedAt,
-    pendingChanges:false,
-    lastError:'',
-  });
 }
 
 function parseSnapshot(rawContent:string):BackupSnapshot{

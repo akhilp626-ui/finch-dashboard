@@ -80,6 +80,25 @@ describe('github-sync service',()=>{
     // Manual pull works directly too
     const pulled=await pullFromGitHub();
     expect(pulled.snapshot.transactions[0].amount).toBe(999);
+
+    // Forced push recovers automatically from a transient 409 SHA mismatch
+    let putCount=0;
+    vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+      if(url.includes('/contents/')&&init?.method==='PUT'){
+        putCount++;
+        if(putCount===1)return new Response(JSON.stringify({message:'finance-backup.json does not match old-sha'}),{status:409});
+        return new Response(JSON.stringify({content:{sha:'sha-retried'}}),{status:200});
+      }
+      if(url.includes('/contents/')){
+        expect(init?.cache).toBe('no-store');
+        return new Response(JSON.stringify({sha:putCount===0?'old-sha':'fresh-sha',content:encodeBase64Utf8(JSON.stringify(updatedSnapshot))}),{status:200});
+      }
+      return new Response(JSON.stringify({full_name:'akhil/finance-data',private:true,default_branch:'main'}),{status:200});
+    }));
+    const retried=await pushToGitHub(undefined,{force:true});
+    expect(retried.lastSha).toBe('sha-retried');
+    expect(putCount).toBe(2);
+
     saveGitHubSyncConfig({enabled:false});
   });
 });
