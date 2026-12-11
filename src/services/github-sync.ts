@@ -1,0 +1,245 @@
+import {buildBackupSnapshot,restoreBackupSnapshot,type BackupSnapshot} from './auto-backup';
+import {db} from './db';
+
+export const GITHUB_SYNC_STORAGE_KEY='finch-finance:github-sync';
+
+export type GitHubSyncConfig={
+  owner:string;
+  repo:string;
+  branch:string;
+  filePath:string;
+  token:string;
+  enabled:boolean;
+  lastSha:string;
+  lastSyncedAt:string;
+  pendingChanges:boolean;
+  lastError:string;
+};
+
+export type GitHubRepoInfo={
+  fullName:string;
+  isPrivate:boolean;
+  defaultBranch:string;
+};
+
+const defaultConfig:GitHubSyncConfig={
+  owner:'akhilp626-ui',
+  repo:'finch-finance-data',
+  branch:'main',
+  filePath:'finance-backup.json',
+  token:'',
+  enabled:false,
+  lastSha:'',
+  lastSyncedAt:'',
+  pendingChanges:false,
+  lastError:'',
+};
+
+export function readGitHubSyncConfig():GitHubSyncConfig{
+  try{
+    if(typeof localStorage==='undefined')return{...defaultConfig};
+    const raw=localStorage.getItem(GITHUB_SYNC_STORAGE_KEY);
+    if(!raw)return{...defaultConfig};
+    return{...defaultConfig,...(JSON.parse(raw) as Partial<GitHubSyncConfig>)};
+  }catch{
+    return{...defaultConfig};
+  }
+}
+
+export function saveGitHubSyncConfig(patch:Partial<GitHubSyncConfig>):GitHubSyncConfig{
+  const merged={...readGitHubSyncConfig(),...patch};
+  const next:GitHubSyncConfig={
+    ...merged,
+    owner:merged.owner.trim(),
+    repo:merged.repo.trim(),
+    branch:merged.branch.trim()||'main',
+    filePath:merged.filePath.trim().replace(/^\/+/,'')||'finance-backup.json',
+    token:merged.token.trim(),
+  };
+  try{
+    if(typeof localStorage!=='undefined')localStorage.setItem(GITHUB_SYNC_STORAGE_KEY,JSON.stringify(next));
+  }catch{
+    // Ignore storage quota errors so sync metadata never blocks UI state.
+  }
+  return next;
+}
+
+export function encodeBase64Utf8(text:string):string{
+  const bytes=new TextEncoder().encode(text);
+  let binary='';
+  for(let offset=0;offset<bytes.length;offset+=0x8000){
+    binary+=String.fromCharCode(...bytes.subarray(offset,offset+0x8000));
+  }
+  return btoa(binary);
+}
+
+export function decodeBase64Utf8(encoded:string):string{
+  const clean=encoded.replace(/[\r\n\s]+/g,'');
+  const binary=atob(clean);
+  const bytes=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function assertGitHubConfig(config:GitHubSyncConfig){
+  if(!config.owner||!config.repo||!config.token){
+    throw new Error('Enter GitHub username, private repo name, and Personal Access Token.');
+  }
+}
+
+function ghHeaders(token:string,withJson=false):Record<string,string>{
+  return{
+    Accept:'application/vnd.github+json',
+    Authorization:`Bearer ${token.trim()}`,
+    'X-GitHub-Api-Version':'2022-11-28',
+    ...(withJson?{'Content-Type':'application/json'}:{}),
+  };
+}
+
+function contentsUrl(config:GitHubSyncConfig):string{
+  const encodedPath=config.filePath.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  return `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${encodedPath}`;
+}
+
+async function fetchGitHubJson<T>(url:string,init?:RequestInit):Promise<T>{
+  const res=await fetch(url,init);
+  const data=await res.json().catch(()=>({})) as T&{message?:string};
+  if(!res.ok)throw new Error(data.message||`GitHub API error ${res.status}`);
+  return data;
+}
+
+/** Verifies GitHub token access and repository privacy metadata. */
+export async function testGitHubConnection(override?:Partial<GitHubSyncConfig>):Promise<GitHubRepoInfo>{
+  const config=override?saveGitHubSyncConfig(override):readGitHubSyncConfig();
+  assertGitHubConfig(config);
+  const repo=await fetchGitHubJson<{full_name:string;private:boolean;default_branch:string}>(
+    `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}`,
+    {method:'GET',headers:ghHeaders(config.token)},
+  );
+  return{fullName:repo.full_name,isPrivate:repo.private,defaultBranch:repo.default_branch};
+}
+
+async function fetchRemoteFile(config:GitHubSyncConfig):Promise<{sha:string;content:string}|null>{
+  const res=await fetch(`${contentsUrl(config)}?ref=${encodeURIComponent(config.branch)}`,{
+    method:'GET',
+    headers:ghHeaders(config.token),
+  });
+  if(res.status===404)return null;
+  const data=await res.json().catch(()=>({})) as {sha?:string;content?:string;message?:string};
+  if(!res.ok)throw new Error(data.message||`GitHub API error ${res.status}`);
+  if(!data.sha||typeof data.content!=='string')throw new Error('Unexpected GitHub file response.');
+  return{sha:data.sha,content:data.content};
+}
+
+/** Pushes the current IndexedDB backup snapshot to the configured private GitHub repository. */
+export async function pushToGitHub(override?:Partial<GitHubSyncConfig>,options?:{force?:boolean}):Promise<GitHubSyncConfig>{
+  const config=override?saveGitHubSyncConfig(override):readGitHubSyncConfig();
+  assertGitHubConfig(config);
+  const[transactions,accounts,settings]=await Promise.all([
+    db.transactions.toArray(),
+    db.accounts.toArray(),
+    db.settings.toArray(),
+  ]);
+  const snapshot=buildBackupSnapshot(transactions,accounts,settings);
+  const remote=await fetchRemoteFile(config);
+  if(remote&&!options?.force&&config.lastSha!==remote.sha){
+    throw new Error('Remote GitHub data changed on another device. Pull from GitHub first or click Push to GitHub.');
+  }
+  const result=await fetchGitHubJson<{content:{sha:string}}>(contentsUrl(config),{
+    method:'PUT',
+    headers:ghHeaders(config.token,true),
+    body:JSON.stringify({
+      message:`Finch sync ${snapshot.updatedAt}`,
+      content:encodeBase64Utf8(JSON.stringify(snapshot,null,2)),
+      branch:config.branch,
+      ...(remote?.sha?{sha:remote.sha}:{}),
+    }),
+  });
+  return saveGitHubSyncConfig({
+    ...config,
+    lastSha:result.content.sha,
+    lastSyncedAt:snapshot.updatedAt,
+    pendingChanges:false,
+    lastError:'',
+  });
+}
+
+function parseSnapshot(rawContent:string):BackupSnapshot{
+  const parsed=JSON.parse(decodeBase64Utf8(rawContent)) as Partial<BackupSnapshot>;
+  if(parsed.version!==1||!Array.isArray(parsed.transactions)||!Array.isArray(parsed.accounts)||!Array.isArray(parsed.settings)){
+    throw new Error('Invalid Finch backup JSON in GitHub repository.');
+  }
+  return parsed as BackupSnapshot;
+}
+
+/** Pulls the latest backup snapshot from the private GitHub repository and restores IndexedDB. */
+export async function pullFromGitHub(override?:Partial<GitHubSyncConfig>):Promise<{config:GitHubSyncConfig;snapshot:BackupSnapshot}>{
+  const config=override?saveGitHubSyncConfig(override):readGitHubSyncConfig();
+  assertGitHubConfig(config);
+  const remote=await fetchRemoteFile(config);
+  if(!remote)throw new Error('No backup file found in GitHub repo yet. Push from a device first.');
+  const snapshot=parseSnapshot(remote.content);
+  await restoreBackupSnapshot(snapshot);
+  const updated=saveGitHubSyncConfig({
+    ...config,
+    lastSha:remote.sha,
+    lastSyncedAt:new Date().toISOString(),
+    pendingChanges:false,
+    lastError:'',
+  });
+  return{config:updated,snapshot};
+}
+
+/** Pulls from GitHub only when auto-sync is enabled, no local push is pending, and the remote SHA changed. */
+export async function pullFromGitHubIfNewer(override?:Partial<GitHubSyncConfig>):Promise<{updated:boolean;config:GitHubSyncConfig;snapshot?:BackupSnapshot}>{
+  const config=override?saveGitHubSyncConfig(override):readGitHubSyncConfig();
+  if(!config.enabled||config.pendingChanges||!config.owner||!config.repo||!config.token){
+    return{updated:false,config};
+  }
+  const remote=await fetchRemoteFile(config);
+  if(!remote||remote.sha===config.lastSha)return{updated:false,config};
+  const snapshot=parseSnapshot(remote.content);
+  await restoreBackupSnapshot(snapshot);
+  const next=saveGitHubSyncConfig({
+    ...config,
+    lastSha:remote.sha,
+    lastSyncedAt:new Date().toISOString(),
+    pendingChanges:false,
+    lastError:'',
+  });
+  return{updated:true,config:next,snapshot};
+}
+
+let ghTimer:ReturnType<typeof setTimeout>|null=null;
+let ghRunning=false;
+let ghQueuedAgain=false;
+
+/** Debounces an offline-first background push to GitHub after local edits. */
+export function scheduleGitHubSync(onComplete?:(config:GitHubSyncConfig)=>void){
+  const existing=readGitHubSyncConfig();
+  if(!existing.enabled||!existing.owner||!existing.repo||!existing.token)return;
+  const current=saveGitHubSyncConfig({pendingChanges:true});
+  onComplete?.(current);
+  if(ghTimer)clearTimeout(ghTimer);
+  ghTimer=setTimeout(()=>{
+    ghTimer=null;
+    if(ghRunning){ghQueuedAgain=true;return}
+    ghRunning=true;
+    void pushToGitHub(undefined,{force:false})
+      .then(updated=>{onComplete?.(updated)})
+      .catch(error=>{
+        const failed=saveGitHubSyncConfig({
+          pendingChanges:true,
+          lastError:error instanceof Error?error.message:'GitHub sync failed',
+        });
+        onComplete?.(failed);
+      })
+      .finally(()=>{
+        ghRunning=false;
+        if(ghQueuedAgain){
+          ghQueuedAgain=false;
+          scheduleGitHubSync(onComplete);
+        }
+      });
+  },800);
+}

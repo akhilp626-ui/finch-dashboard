@@ -1,0 +1,6 @@
+export type TxType='expense'|'income'|'transfer'|'refund'|(string&{});
+export type SplitShare={name:string;amount:number;paid:boolean;paidBy?:string;baseAmount?:number;gstAmount?:number;gstRate?:number;paidTransactionId?:string;writeOff?:boolean;writeOffTransactionId?:string};
+export type Tx={id:string;date:string;createdAt?:string;description:string;merchant:string;amount:number;type:TxType;category:string;account:string;payment:string;person?:string;refundFrom?:string;notes?:string;tags?:string[];referenceNumber?:string;classification?:string;importSource?:string;reviewed:boolean;extra?:boolean;isWriteOff?:boolean;pendingReceivable?:boolean;splitGroupId?:string;splitShares?:SplitShare[];splitPerson?:string;billPhoto?:Blob;reverseOfTransactionId?:string;writeOffOfTransactionId?:string;subtotal?:number;gstRate?:number;gstAmount?:number;recurringPaymentId?:string};
+export type Account={id:string,name:string,institution:string,type:string,balance:number,limit?:number,showTile?:boolean,billDueDay?:number,billPaidMonth?:string,billPaidExpenseId?:string,billPaidIncomeId?:string,billPaidAmount?:number};
+export type PrivacyMask={hideBalance:boolean;hideAvailable:boolean;hideSpent:boolean;hideReceivable?:boolean;hideAll:boolean};
+export type Preferences={currency:string;weekStartsMonday:boolean;monthlyBudget:number;largeExpenseAlert?:number};
