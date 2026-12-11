@@ -16,6 +16,13 @@ class AppErrorBoundary extends React.Component<{children:React.ReactNode},{error
 
 const rootEl=document.getElementById('root')!;
 if(typeof window!=='undefined'&&'serviceWorker' in navigator&&!navigator.webdriver){
-  window.addEventListener('load',()=>{navigator.serviceWorker.register('./sw.js').catch(()=>{})});
+  const hadController=Boolean(navigator.serviceWorker.controller);
+  let reloaded=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{
+    if(hadController&&!reloaded){reloaded=true;window.location.reload()}
+  });
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('./sw.js').then(reg=>reg.update().catch(()=>{})).catch(()=>{});
+  });
 }
 createRoot(rootEl).render(<React.StrictMode><AppErrorBoundary><AuthGate/></AppErrorBoundary></React.StrictMode>);

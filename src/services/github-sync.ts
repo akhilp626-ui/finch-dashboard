@@ -281,3 +281,46 @@ export function scheduleGitHubSync(onComplete?:(config:GitHubSyncConfig)=>void){
       });
   },800);
 }
+
+const GH_SETUP_PREFIX='#gh-setup=';
+
+/** Builds a device-transfer URL hash link keeping the PAT client-side in the URL fragment only. */
+export function buildGitHubSetupLink(baseHref?:string):string{
+  const config=readGitHubSyncConfig();
+  assertGitHubConfig(config);
+  const payload=encodeBase64Utf8(JSON.stringify({
+    owner:config.owner,
+    repo:config.repo,
+    branch:config.branch,
+    filePath:config.filePath,
+    token:config.token,
+  }));
+  const rawBase=baseHref||(typeof window!=='undefined'?`${window.location.origin}${window.location.pathname}`:'https://akhilp626-ui.github.io/finch-dashboard/');
+  const cleanBase=rawBase.split('#')[0].split('?')[0];
+  return `${cleanBase}${GH_SETUP_PREFIX}${encodeURIComponent(payload)}`;
+}
+
+/** Reads and strips a one-tap #gh-setup= configuration hash when opening a setup link on a new device. */
+export function consumeGitHubSetupFromHash():GitHubSyncConfig|null{
+  try{
+    if(typeof window==='undefined'||!window.location.hash.startsWith(GH_SETUP_PREFIX))return null;
+    const encoded=decodeURIComponent(window.location.hash.slice(GH_SETUP_PREFIX.length));
+    const parsed=JSON.parse(decodeBase64Utf8(encoded)) as Partial<GitHubSyncConfig>;
+    if(!parsed.owner||!parsed.repo||!parsed.token)return null;
+    const saved=saveGitHubSyncConfig({
+      owner:parsed.owner,
+      repo:parsed.repo,
+      branch:parsed.branch||'main',
+      filePath:parsed.filePath||'finance-backup.json',
+      token:parsed.token,
+      enabled:true,
+      lastSha:'',
+      pendingChanges:false,
+      lastError:'',
+    });
+    window.history.replaceState({},'',window.location.pathname+window.location.search);
+    return saved;
+  }catch{
+    return null;
+  }
+}

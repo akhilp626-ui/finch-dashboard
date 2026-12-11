@@ -164,7 +164,12 @@ export async function signInUser(username:string,password:string):Promise<UserAc
   return match;
 }
 
-export async function registerUser(username:string,password:string):Promise<UserAccount>{
+export function isAdminUser(user?:Pick<UserAccount,'id'|'isPrimary'>|null):boolean{
+  return Boolean(user&&(user.id==='akhil'||user.isPrimary));
+}
+
+export async function registerUser(username:string,password:string,actor?:Pick<UserAccount,'id'|'isPrimary'>|null):Promise<UserAccount>{
+  if(!isAdminUser(actor))throw new Error('Only Akhil can create new users.');
   const trimmed=username.trim();
   if(trimmed.length<2)throw new Error('Username must be at least 2 characters.');
   if(password.length<4)throw new Error('Password must be at least 4 characters.');
@@ -184,7 +189,6 @@ export async function registerUser(username:string,password:string):Promise<User
     createdAt:new Date().toISOString(),
   };
   saveUsers([...users,user]);
-  setActiveUserId(user.id);
   return user;
 }
 

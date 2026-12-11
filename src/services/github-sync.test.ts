@@ -30,7 +30,7 @@ vi.mock('./db',()=>({
   },
 }));
 
-import {decodeBase64Utf8,encodeBase64Utf8,pullFromGitHub,pullFromGitHubIfNewer,pushToGitHub,saveGitHubSyncConfig,testGitHubConnection} from './github-sync';
+import {buildGitHubSetupLink,consumeGitHubSetupFromHash,decodeBase64Utf8,encodeBase64Utf8,pullFromGitHub,pullFromGitHubIfNewer,pushToGitHub,readGitHubSyncConfig,saveGitHubSyncConfig,testGitHubConnection} from './github-sync';
 
 beforeEach(()=>{
   localStorage.clear();
@@ -100,5 +100,19 @@ describe('github-sync service',()=>{
     expect(putCount).toBe(2);
 
     saveGitHubSyncConfig({enabled:false});
+  });
+
+  it('builds and consumes a #gh-setup link cleanly without mutating server/git files',()=>{
+    saveGitHubSyncConfig({owner:'akhilp626-ui',repo:'finch-finance-data',branch:'main',filePath:'finance-backup.json',token:'pat_demo_local',enabled:true});
+    const link=buildGitHubSetupLink('https://akhilp626-ui.github.io/finch-dashboard/');
+    expect(link.startsWith('https://akhilp626-ui.github.io/finch-dashboard/#gh-setup=')).toBe(true);
+
+    localStorage.clear();
+    const hash=link.slice(link.indexOf('#'));
+    window.history.replaceState({},'',hash);
+    const imported=consumeGitHubSetupFromHash();
+    expect(imported).toMatchObject({owner:'akhilp626-ui',repo:'finch-finance-data',token:'pat_demo_local',enabled:true,lastSha:''});
+    expect(readGitHubSyncConfig().token).toBe('pat_demo_local');
+    expect(window.location.hash).toBe('');
   });
 });

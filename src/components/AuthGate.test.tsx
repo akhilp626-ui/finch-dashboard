@@ -48,29 +48,42 @@ beforeEach(()=>{
 afterEach(()=>cleanup());
 
 describe('AuthGate multi-user workflow',()=>{
-  it('signs in as Akhil (1234) with existing data, allows switching to a newly created user with empty isolated data, and switching back',async()=>{
+  it('only allows Akhil to create users in Settings, hides user creation from sign-in and secondary users, and isolates data',async()=>{
     render(<AuthGate/>);
 
     expect(await screen.findByRole('heading',{name:'Sign in to your dashboard'})).toBeTruthy();
+    expect(screen.queryByRole('tab',{name:'Create user'})).toBeNull();
+
     fireEvent.change(screen.getByLabelText('Password'),{target:{value:'1234'}});
     fireEvent.click(screen.getByRole('button',{name:'Sign in'}));
 
     await screen.findByText('Good afternoon');
     await waitFor(()=>expect(screen.getByRole('button',{name:/Spent this month/}).textContent).toContain('₹500'));
 
-    // Switch user and create a new isolated user profile
+    // Akhil creates Ravi inside Settings -> User Profile & Security
+    fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+    expect(await screen.findByText('Create user (Akhil admin only)')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('New username'),{target:{value:'Ravi'}});
+    fireEvent.change(screen.getByLabelText('New user password'),{target:{value:'4321'}});
+    fireEvent.click(screen.getByRole('button',{name:'Create user'}));
+    expect(await screen.findByText('User "Ravi" created')).toBeTruthy();
+
+    // Switch user and sign in as Ravi
     fireEvent.click(screen.getByRole('button',{name:'Switch user'}));
     expect(await screen.findByRole('heading',{name:'Sign in to your dashboard'})).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('tab',{name:'Create user'}));
-    fireEvent.change(screen.getByLabelText('Username'),{target:{value:'Ravi'}});
+    fireEvent.click(screen.getByRole('button',{name:/Ravi/}));
     fireEvent.change(screen.getByLabelText('Password'),{target:{value:'4321'}});
-    fireEvent.change(screen.getByLabelText('Confirm password'),{target:{value:'4321'}});
-    fireEvent.click(screen.getByRole('button',{name:'Create user & open dashboard'}));
+    fireEvent.click(screen.getByRole('button',{name:'Sign in'}));
 
     await screen.findByText('Good afternoon');
     expect(screen.getByRole('button',{name:/Spent this month/}).textContent).toContain('0 transactions');
     expect(dbState.activeDbName).toContain('finch-finance-user-');
+
+    // Ravi cannot create users in Settings
+    fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+    expect(await screen.findByText('User Profile & Security')).toBeTruthy();
+    expect(screen.queryByText('Create user (Akhil admin only)')).toBeNull();
+    expect(screen.queryByRole('button',{name:'Create user'})).toBeNull();
 
     // Switch back to Akhil and verify original ₹500 data is untouched
     fireEvent.click(screen.getByRole('button',{name:'Switch user'}));

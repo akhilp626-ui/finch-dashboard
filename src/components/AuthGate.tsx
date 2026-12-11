@@ -1,18 +1,17 @@
 import {useEffect,useState,type FormEvent} from 'react';
-import {Lock,LogIn,UserPlus} from 'lucide-react';
+import {Lock} from 'lucide-react';
 import App from '../App';
-import {ensureDefaultUser,listUsers,readActiveUser,registerUser,signInUser,signOutUser,type UserAccount} from '../services/auth';
+import {ensureDefaultUser,listUsers,readActiveUser,signInUser,signOutUser,type UserAccount} from '../services/auth';
 import {initDb,switchUserDatabase} from '../services/db';
+import {consumeGitHubSetupFromHash} from '../services/github-sync';
 
-/** Enforces local user login/registration and isolates IndexedDB + sync storage per user profile. */
+/** Enforces user login and isolates IndexedDB + sync storage per user profile. */
 export function AuthGate(){
   const[ready,setReady]=useState(false);
   const[activeUser,setActiveUser]=useState<UserAccount|null>(null);
   const[users,setUsers]=useState<UserAccount[]>([]);
-  const[mode,setMode]=useState<'signin'|'signup'>('signin');
   const[username,setUsername]=useState('Akhil');
   const[password,setPassword]=useState('');
-  const[confirmPassword,setConfirmPassword]=useState('');
   const[error,setError]=useState('');
   const[busy,setBusy]=useState(false);
 
@@ -22,12 +21,12 @@ export function AuthGate(){
     setUsers(listUsers());
     setActiveUser(user);
     setPassword('');
-    setConfirmPassword('');
     setError('');
   }
 
   useEffect(()=>{
     let alive=true;
+    consumeGitHubSetupFromHash();
     void ensureDefaultUser().then(async seeded=>{
       if(!alive)return;
       setUsers(seeded);
@@ -45,14 +44,8 @@ export function AuthGate(){
     setError('');
     setBusy(true);
     try{
-      if(mode==='signup'){
-        if(password!==confirmPassword)throw new Error('Passwords do not match.');
-        const created=await registerUser(username,password);
-        await activateSession(created);
-      }else{
-        const loggedIn=await signInUser(username,password);
-        await activateSession(loggedIn);
-      }
+      const loggedIn=await signInUser(username,password);
+      await activateSession(loggedIn);
     }catch(err){
       setError(err instanceof Error?err.message:'Unable to sign in.');
     }finally{
@@ -64,10 +57,8 @@ export function AuthGate(){
     const lastUsername=activeUser?.username||'Akhil';
     signOutUser();
     setActiveUser(null);
-    setMode('signin');
     setUsername(lastUsername);
     setPassword('');
-    setConfirmPassword('');
     setError('');
     setUsers(listUsers());
   }
@@ -77,7 +68,7 @@ export function AuthGate(){
   }
 
   if(activeUser){
-    return <App key={activeUser.id} currentUser={activeUser} onSignOut={handleSignOut}/>;
+    return <App key={activeUser.id} currentUser={activeUser} onSignOut={handleSignOut} onUsersChange={()=>setUsers(listUsers())}/>;
   }
 
   return <main className="auth-shell">
@@ -86,15 +77,10 @@ export function AuthGate(){
         <span className="brand-mark">f</span>
         <span>finch<span className="brand-dot">.</span><small>PERSONAL FINANCE</small></span>
       </div>
-      <h1>{mode==='signin'?'Sign in to your dashboard':'Create a new user profile'}</h1>
-      <p className="subhead">{mode==='signin'?'Each user has an isolated ledger, accounts, and sync settings.':'Start a clean personal finance workspace separate from other users.'}</p>
+      <h1>Sign in to your dashboard</h1>
+      <p className="subhead">Each user has an isolated ledger, accounts, and sync settings. Only Akhil can create new users.</p>
 
-      <div className="auth-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={mode==='signin'} className={mode==='signin'?'active':''} onClick={()=>{setMode('signin');setError('')}}><LogIn size={14}/> Sign in</button>
-        <button type="button" role="tab" aria-selected={mode==='signup'} className={mode==='signup'?'active':''} onClick={()=>{setMode('signup');setUsername('');setPassword('');setConfirmPassword('');setError('')}}><UserPlus size={14}/> Create user</button>
-      </div>
-
-      {mode==='signin'&&users.length>0&&<div className="auth-profiles" aria-label="Saved profiles">
+      {users.length>0&&<div className="auth-profiles" aria-label="Saved profiles">
         {users.map(user=><button key={user.id} type="button" className={`auth-profile-chip ${username.trim().toLowerCase()===user.username.toLowerCase()?'selected':''}`} onClick={()=>{setUsername(user.username);setError('')}}>
           <span className="avatar">{user.username[0]?.toUpperCase()||'U'}</span>
           <span>{user.username}</span>
@@ -106,14 +92,11 @@ export function AuthGate(){
           <input aria-label="Username" value={username} onChange={e=>setUsername(e.target.value)} placeholder="e.g. Akhil" autoComplete="username" required/>
         </label>
         <label>Password
-          <input aria-label="Password" type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder={mode==='signin'?'Enter password':'Minimum 4 characters'} autoComplete={mode==='signin'?'current-password':'new-password'} required/>
+          <input aria-label="Password" type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Enter password" autoComplete="current-password" required/>
         </label>
-        {mode==='signup'&&<label>Confirm password
-          <input aria-label="Confirm password" type="password" value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} placeholder="Re-enter password" autoComplete="new-password" required/>
-        </label>}
         {error&&<p className="auth-error" role="alert">{error}</p>}
         <button type="submit" className="btn primary auth-submit" disabled={busy}>
-          <Lock size={15}/> {mode==='signin'?'Sign in':'Create user & open dashboard'}
+          <Lock size={15}/> Sign in
         </button>
       </form>
     </section>
