@@ -1,5 +1,6 @@
 import {buildBackupSnapshot,restoreBackupSnapshot,type BackupSnapshot} from './auto-backup';
 import {db} from './db';
+import {readActiveUserId,scopedStorageKey} from './auth';
 
 export const GITHUB_SYNC_STORAGE_KEY='finch-finance:github-sync';
 
@@ -22,27 +23,31 @@ export type GitHubRepoInfo={
   defaultBranch:string;
 };
 
-const defaultConfig:GitHubSyncConfig={
-  owner:'akhilp626-ui',
-  repo:'finch-finance-data',
-  branch:'main',
-  filePath:'finance-backup.json',
-  token:'',
-  enabled:false,
-  lastSha:'',
-  lastSyncedAt:'',
-  pendingChanges:false,
-  lastError:'',
-};
+function defaultGitHubConfig():GitHubSyncConfig{
+  const activeId=readActiveUserId();
+  return{
+    owner:!activeId||activeId==='akhil'?'akhilp626-ui':'',
+    repo:'finch-finance-data',
+    branch:'main',
+    filePath:'finance-backup.json',
+    token:'',
+    enabled:false,
+    lastSha:'',
+    lastSyncedAt:'',
+    pendingChanges:false,
+    lastError:'',
+  };
+}
 
 export function readGitHubSyncConfig():GitHubSyncConfig{
+  const base=defaultGitHubConfig();
   try{
-    if(typeof localStorage==='undefined')return{...defaultConfig};
-    const raw=localStorage.getItem(GITHUB_SYNC_STORAGE_KEY);
-    if(!raw)return{...defaultConfig};
-    return{...defaultConfig,...(JSON.parse(raw) as Partial<GitHubSyncConfig>)};
+    if(typeof localStorage==='undefined')return base;
+    const raw=localStorage.getItem(scopedStorageKey(GITHUB_SYNC_STORAGE_KEY));
+    if(!raw)return base;
+    return{...base,...(JSON.parse(raw) as Partial<GitHubSyncConfig>)};
   }catch{
-    return{...defaultConfig};
+    return base;
   }
 }
 
@@ -57,7 +62,7 @@ export function saveGitHubSyncConfig(patch:Partial<GitHubSyncConfig>):GitHubSync
     token:merged.token.trim(),
   };
   try{
-    if(typeof localStorage!=='undefined')localStorage.setItem(GITHUB_SYNC_STORAGE_KEY,JSON.stringify(next));
+    if(typeof localStorage!=='undefined')localStorage.setItem(scopedStorageKey(GITHUB_SYNC_STORAGE_KEY),JSON.stringify(next));
   }catch{
     // Ignore storage quota errors so sync metadata never blocks UI state.
   }

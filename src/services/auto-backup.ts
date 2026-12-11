@@ -1,5 +1,6 @@
 import type {Account,Tx} from '../types';
 import {db} from './db';
+import {scopedStorageKey} from './auth';
 
 export const AUTO_BACKUP_STORAGE_KEY='finch-finance:auto-backup';
 
@@ -49,7 +50,7 @@ export async function runAutoBackupNow():Promise<BackupSnapshot>{
   const snapshot=buildBackupSnapshot(transactions,accounts,settings);
   const json=JSON.stringify(snapshot);
   try{
-    if(typeof localStorage!=='undefined')localStorage.setItem(AUTO_BACKUP_STORAGE_KEY,json);
+    if(typeof localStorage!=='undefined')localStorage.setItem(scopedStorageKey(AUTO_BACKUP_STORAGE_KEY),json);
   }catch{
     // Ignore storage quota errors so auto-backup never interrupts dashboard actions.
   }
@@ -98,7 +99,7 @@ export function scheduleAutoBackup(onComplete?:(snapshot:BackupSnapshot)=>void){
 export function readAutoBackup():BackupSnapshot|null{
   try{
     if(typeof localStorage==='undefined')return null;
-    const raw=localStorage.getItem(AUTO_BACKUP_STORAGE_KEY);
+    const raw=localStorage.getItem(scopedStorageKey(AUTO_BACKUP_STORAGE_KEY));
     if(!raw)return null;
     const parsed=JSON.parse(raw) as Partial<BackupSnapshot>;
     if(!Array.isArray(parsed.transactions)||!Array.isArray(parsed.accounts)||!Array.isArray(parsed.settings))return null;

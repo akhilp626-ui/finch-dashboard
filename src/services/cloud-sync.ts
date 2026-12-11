@@ -1,5 +1,6 @@
 import {buildBackupSnapshot,restoreBackupSnapshot,type BackupSnapshot} from './auto-backup';
 import {db} from './db';
+import {scopedStorageKey} from './auth';
 
 export const CLOUD_SYNC_STORAGE_KEY='finch-finance:cloud-sync';
 
@@ -46,7 +47,7 @@ export function normalizeApiBase(raw:string):string{
 export function readCloudSyncConfig():CloudSyncConfig{
   try{
     if(typeof localStorage==='undefined')return{...defaultConfig};
-    const raw=localStorage.getItem(CLOUD_SYNC_STORAGE_KEY);
+    const raw=localStorage.getItem(scopedStorageKey(CLOUD_SYNC_STORAGE_KEY));
     if(!raw)return{...defaultConfig};
     return{...defaultConfig,...(JSON.parse(raw) as Partial<CloudSyncConfig>)};
   }catch{
@@ -61,7 +62,7 @@ export function saveCloudSyncConfig(patch:Partial<CloudSyncConfig>):CloudSyncCon
   };
   next.apiBase=normalizeApiBase(next.apiBase);
   try{
-    if(typeof localStorage!=='undefined')localStorage.setItem(CLOUD_SYNC_STORAGE_KEY,JSON.stringify(next));
+    if(typeof localStorage!=='undefined')localStorage.setItem(scopedStorageKey(CLOUD_SYNC_STORAGE_KEY),JSON.stringify(next));
   }catch{
     // Ignore storage quota errors so sync metadata never blocks UI state.
   }

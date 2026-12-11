@@ -1,8 +1,7 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
-import App from './App';
+import {AuthGate} from './components/AuthGate';
 import './style.css';
-import {initDb} from './services/db';
 
 class AppErrorBoundary extends React.Component<{children:React.ReactNode},{error:Error|null}>{
   state:{error:Error|null}={error:null};
@@ -19,8 +18,4 @@ const rootEl=document.getElementById('root')!;
 if(typeof window!=='undefined'&&'serviceWorker' in navigator&&!navigator.webdriver){
   window.addEventListener('load',()=>{navigator.serviceWorker.register('./sw.js').catch(()=>{})});
 }
-initDb()
-  .catch((err:unknown)=>{console.error('Database initialization warning:',err)})
-  .finally(()=>{
-    createRoot(rootEl).render(<React.StrictMode><AppErrorBoundary><App/></AppErrorBoundary></React.StrictMode>);
-  });
+createRoot(rootEl).render(<React.StrictMode><AppErrorBoundary><AuthGate/></AppErrorBoundary></React.StrictMode>);
